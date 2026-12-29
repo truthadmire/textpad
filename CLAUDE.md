@@ -69,6 +69,13 @@ updater artifacts are enabled by tauri.release.conf.json. Do not change updater 
   builds requires the audio-input entitlement.
 - External files arrive from command-line paths or macOS Opened events. Queue the
   last path until frontend listeners are ready, then load it. Reject binary files.
+- Saved notes are deleted only through history_files.rs (delete_history_files /
+  list_old_history_files): bare `*.md` names, regular files only, symlinks skipped. The
+  old-file clean-up re-checks each mtime before removing it and keeps the open file. Deleting
+  goes through the page's switchFile queue so it never races an auto-save.
+- The personal information filter (utils/personalInfo.ts, tests/personal-info.test.mts) reads
+  the listed files locally; patterns are toggled by personal_info_email / _phone / _address.
+  old_file_days and these toggles are local-only settings (LOCAL_ONLY_FIELDS).
 - File permissions are scoped in src-tauri/capabilities/default.json. Auxiliary info
   windows have a separate capability without filesystem/clipboard permissions.
 

@@ -10,6 +10,8 @@
     SECRETS,
     OP_COMMAND_EXAMPLE,
     OVERRIDE_YAML_TEMPLATE,
+    DEFAULT_OLD_FILE_DAYS,
+    MAX_OLD_FILE_DAYS,
     buildPatch,
     initialValues,
     isEmptyPatch,
@@ -55,6 +57,13 @@
       label: "Show whitespace",
       help: "Show spaces, tabs and line ends.",
     },
+  ] as const;
+
+  /// Personal information filter in the Files sidebar (CYBERNEURA-DEV-1720)
+  const personalInfoToggles = [
+    { field: "personal_info_email", key: "personalInfoEmail", label: "Email addresses" },
+    { field: "personal_info_phone", key: "personalInfoPhone", label: "Phone numbers" },
+    { field: "personal_info_address", key: "personalInfoAddress", label: "Postal addresses" },
   ] as const;
 
   /// 値がファイルに書かれた未知のプロバイダーでも、選択肢から消えて書き換わらないように足す
@@ -541,6 +550,59 @@
                 {item.label}
                 <span class={`block text-[11px] ${muted}`}>{item.help}</span>
               </span>
+              <select
+                class={`${inputClass} max-w-48`}
+                data-annotate={`select-${item.field}`}
+                disabled={!view.editable}
+                value={values[item.key]}
+                onchange={(e) => {
+                  if (values) values[item.key] = e.currentTarget.value as Toggle;
+                }}
+              >
+                <option value="">Default (on)</option>
+                <option value="true">On</option>
+                <option value="false">Off</option>
+              </select>
+            </label>
+            {@render fieldNotes(item.field)}
+          {/each}
+        </section>
+
+        <!-- Files sidebar (CYBERNEURA-DEV-1720 / 1721) -->
+        <section class="flex flex-col gap-1.5">
+          <div role="heading" aria-level="3" class="font-semibold">Files</div>
+          <p class={muted}>
+            Read from config.yaml only (config_override_command does not change these).
+          </p>
+          <label class="flex items-center justify-between gap-2">
+            <span>
+              Delete old files after (days)
+              <span class={`block text-[11px] ${muted}`}>
+                "Delete old files" removes saved files not modified for this many days.
+              </span>
+            </span>
+            <input
+              type="text"
+              inputmode="numeric"
+              class={`${inputClass} max-w-24`}
+              data-annotate="input-old_file_days"
+              disabled={!view.editable}
+              placeholder={String(DEFAULT_OLD_FILE_DAYS)}
+              aria-label={`Days, 1 to ${MAX_OLD_FILE_DAYS}. Empty uses ${DEFAULT_OLD_FILE_DAYS}`}
+              value={values.oldFileDays}
+              oninput={(e) => {
+                if (values) values.oldFileDays = e.currentTarget.value;
+              }}
+            />
+          </label>
+          {@render fieldNotes("old_file_days")}
+          <p class="mt-1">Personal information filter</p>
+          <p class={`text-[11px] ${muted}`}>
+            Patterns the filter button looks for. Matching runs on this device only.
+          </p>
+          {#each personalInfoToggles as item (item.field)}
+            <label class="flex items-center justify-between gap-2">
+              <span>{item.label}</span>
               <select
                 class={`${inputClass} max-w-48`}
                 data-annotate={`select-${item.field}`}

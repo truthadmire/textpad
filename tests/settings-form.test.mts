@@ -14,6 +14,10 @@ const local = (over: Partial<LocalSettings> = {}): LocalSettings => ({
   llm_provider: null,
   auto_completion_enabled: null,
   show_invisibles: null,
+  old_file_days: null,
+  personal_info_email: null,
+  personal_info_phone: null,
+  personal_info_address: null,
   config_override_command: null,
   config_override_command_present: false,
   secrets_set: [],
@@ -85,4 +89,31 @@ test('reset removes a command key that is present but empty or invalid', () => {
   const cleared = structuredClone(absent);
   cleared.clearOverrideCommand = true;
   assert.ok(isEmptyPatch(buildPatch(cleared, absent, [])));
+});
+
+test('Files sidebar settings: days are validated and sent as a number', () => {
+  const initial = initialValues(local({ old_file_days: 45, personal_info_phone: false }));
+  assert.equal(initial.oldFileDays, '45');
+  assert.equal(initial.personalInfoPhone, 'false');
+  const values = structuredClone(initial);
+  values.oldFileDays = ' 14 ';
+  values.personalInfoPhone = '';
+  values.personalInfoAddress = 'false';
+  assert.deepEqual(buildPatch(values, initial, []), {
+    old_file_days: { op: 'set', value: 14 },
+    personal_info_phone: { op: 'unset' },
+    personal_info_address: { op: 'set', value: false },
+  });
+  assert.deepEqual(validate(values, initial, []), {});
+
+  for (const bad of ['0', '-1', '1.5', 'soon', '36501']) {
+    values.oldFileDays = bad;
+    assert.ok(validate(values, initial, [])['old_file_days'], bad);
+    assert.equal(buildPatch(values, initial, []).old_file_days, undefined, bad);
+  }
+  values.oldFileDays = '';
+  assert.deepEqual(buildPatch(values, initial, []).old_file_days, { op: 'unset' });
+  // Local-only: still saved even if the override command claims the key
+  values.oldFileDays = '7';
+  assert.deepEqual(buildPatch(values, initial, ['old_file_days']).old_file_days, { op: 'set', value: 7 });
 });

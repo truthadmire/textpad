@@ -21,7 +21,10 @@
     saveCurrentFile,
     loadFile,
     saveHistoryFile,
-    createNewFile
+    createNewFile,
+    getHistoriesDir,
+    type DeleteOptions,
+    type DeleteOutcome
   } from '$lib/utils/fileUtils';
   import { createMementoNote } from '$lib/utils/mementoUtils';
   import { formatCode } from '$lib/code-formatter';
@@ -328,6 +331,33 @@
         setEditorFile({ kind: 'history', name: fileName }, await loadFile(fileName));
       }
     }, 'Failed to switch files');
+  }
+
+  // Delete saved files from the Files sidebar (CYBERNEURA-DEV-1721 / 1722). Runs in the file
+  // switching queue so it never races an auto-save. The open file is checked here, at the time
+  // of deletion: with keepOpenFile it is skipped, otherwise the editor moves to the Scratchpad
+  // once the file is actually gone (a failed deletion keeps it open with its undo history)
+  async function handleDeleteFiles(fileNames: string[], options: DeleteOptions = {}) {
+    let outcome: DeleteOutcome | null = null;
+    await switchFile(async () => {
+      const historiesDir = await getHistoriesDir();
+      const openName =
+        activeFile.kind === 'history' ? activeFile.name :
+        // The same saved file opened from Finder as an external file
+        activeFile.kind === 'external' && activeFile.path.startsWith(`${historiesDir}/`)
+          ? activeFile.path.slice(historiesDir.length + 1) : null;
+      const targets = options.keepOpenFile ? fileNames.filter((name) => name !== openName) : fileNames;
+      const scratchpad = openName !== null && targets.includes(openName) ? await loadCurrentFile() : null;
+      outcome = await invoke<DeleteOutcome>('delete_history_files', {
+        fileNames: targets,
+        olderThanDays: options.olderThanDays ?? null
+      });
+      if (scratchpad !== null && openName !== null && outcome.deleted.includes(openName)) {
+        setEditorFile({ kind: 'scratchpad' }, scratchpad);
+      }
+    }, 'Failed to delete files');
+    // Assigned inside the callback, which TypeScript does not track
+    return outcome as DeleteOutcome | null;
   }
 
   function handleNewFile() {
@@ -841,6 +871,7 @@
       scratchpadActive={activeFile.kind === 'scratchpad'}
       switching={isSwitchingFile}
       onSelectFile={handleFileSelected}
+      onDeleteFiles={handleDeleteFiles}
     />
 
     <div class="flex min-w-0 flex-1 flex-col">

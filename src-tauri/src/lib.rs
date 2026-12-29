@@ -10,6 +10,7 @@ use tauri::{Emitter, Manager};
 mod app_info;
 mod config;
 mod file_io;
+mod history_files;
 #[cfg(target_os = "macos")]
 mod quit;
 mod settings;
@@ -1164,6 +1165,60 @@ async fn save_history_file(
     .map_err(|err| err.to_string())?
 }
 
+/// The About / license windows share the app's commands; only the editor may delete notes.
+fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Not allowed from this window".into())
+    }
+}
+
+/// Saved notes not modified in the last `days` days (CYBERNEURA-DEV-1721).
+#[tauri::command]
+async fn list_old_history_files(
+    window: tauri::WebviewWindow,
+    days: u32,
+) -> Result<Vec<String>, String> {
+    require_main_window(&window)?;
+    let Some(dir) = history_files::histories_dir()? else {
+        return Ok(Vec::new());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        history_files::list_old_files(&dir, days, std::time::SystemTime::now())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Delete saved notes from the Files sidebar (CYBERNEURA-DEV-1721 / 1722).
+/// With `older_than_days`, files modified since then are kept.
+#[tauri::command]
+async fn delete_history_files(
+    window: tauri::WebviewWindow,
+    file_names: Vec<String>,
+    older_than_days: Option<u32>,
+) -> Result<history_files::DeleteOutcome, String> {
+    require_main_window(&window)?;
+    let Some(dir) = history_files::histories_dir()? else {
+        return Err("No saved files".into());
+    };
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        history_files::delete_files(
+            &dir,
+            &file_names,
+            older_than_days,
+            std::time::SystemTime::now(),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    if let Err(err) = summary::forget(&outcome.deleted).await {
+        eprintln!("Failed to drop summaries of deleted files: {err}");
+    }
+    Ok(outcome)
+}
+
 #[tauri::command]
 fn finish_close(app: tauri::AppHandle, quit: bool) -> Result<(), String> {
     if quit {
@@ -1342,6 +1397,8 @@ pub fn run() {
             read_external_file,
             save_external_file,
             save_history_file,
+            list_old_history_files,
+            delete_history_files,
             finish_close,
             update::finish_update_restart,
             take_pending_external_file,
