@@ -1191,6 +1191,24 @@ async fn list_old_history_files(
     .map_err(|err| err.to_string())?
 }
 
+/// The saved-note name of an externally opened file, when it is one of the saved notes.
+/// Compared as real paths so a symlinked histories directory still matches.
+#[tauri::command]
+async fn history_file_name_for_path(
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<Option<String>, String> {
+    require_main_window(&window)?;
+    let Some(dir) = history_files::histories_dir()? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        history_files::history_name_for_path(&dir, std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 /// Delete saved notes from the Files sidebar (CYBERNEURA-DEV-1721 / 1722).
 /// With `older_than_days`, files modified since then are kept.
 #[tauri::command]
@@ -1399,6 +1417,7 @@ pub fn run() {
             save_history_file,
             list_old_history_files,
             delete_history_files,
+            history_file_name_for_path,
             finish_close,
             update::finish_update_restart,
             take_pending_external_file,

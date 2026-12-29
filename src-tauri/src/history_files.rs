@@ -99,6 +99,29 @@ pub struct DeleteOutcome {
     pub skipped: Vec<(String, String)>,
 }
 
+/// The saved-note name of `path` when it is (or resolves to) a regular `*.md` file directly
+/// inside `dir`. `dir` must already be canonical (`histories_dir`). Both sides are compared as
+/// real paths, so an external file opened through a symlinked histories directory, or through
+/// a symlink pointing at a saved note, is still recognized as that note.
+pub fn history_name_for_path(dir: &Path, path: &Path) -> Result<Option<String>, String> {
+    // A missing file is simply not a saved note. Any other failure (permission denied on the
+    // way to the file) is reported, so the caller stops instead of treating the open note as
+    // unrelated and deleting it
+    let real = match fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("Cannot resolve {}: {err}", path.display())),
+    };
+    if real.parent() != Some(dir) || !real.is_file() {
+        return Ok(None);
+    }
+    Ok(real
+        .file_name()
+        .and_then(OsStr::to_str)
+        .filter(|name| is_valid_history_file_name(name))
+        .map(str::to_string))
+}
+
 /// Delete the given saved notes. With `older_than_days`, each file's modification time is
 /// checked again right before it is removed, so a note edited after the confirmation dialog
 /// was shown is kept.
@@ -264,5 +287,47 @@ mod tests {
         assert!(dir.join("link.md").symlink_metadata().is_ok());
         fs::remove_file(&target).unwrap();
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_history_name_for_path_resolves_symlinks() {
+        let base = temp_dir("resolve");
+        let real_dir = base.join("real");
+        fs::create_dir_all(&real_dir).unwrap();
+        let real_dir = fs::canonicalize(&real_dir).unwrap();
+        File::create(real_dir.join("note.md")).unwrap();
+        File::create(real_dir.join("note.txt")).unwrap();
+        // histories kept as a symlink to the real directory
+        let linked_dir = base.join("histories");
+        std::os::unix::fs::symlink(&real_dir, &linked_dir).unwrap();
+        // a symlink elsewhere that points at a saved note
+        let outside_link = base.join("outside.md");
+        std::os::unix::fs::symlink(real_dir.join("note.md"), &outside_link).unwrap();
+
+        File::create(base.join("other.md")).unwrap();
+        let expected = Ok(Some("note.md".to_string()));
+        assert_eq!(
+            history_name_for_path(&real_dir, &real_dir.join("note.md")),
+            expected
+        );
+        assert_eq!(
+            history_name_for_path(&real_dir, &linked_dir.join("note.md")),
+            expected
+        );
+        assert_eq!(history_name_for_path(&real_dir, &outside_link), expected);
+        assert_eq!(
+            history_name_for_path(&real_dir, &real_dir.join("note.txt")),
+            Ok(None)
+        );
+        assert_eq!(
+            history_name_for_path(&real_dir, &real_dir.join("missing.md")),
+            Ok(None)
+        );
+        assert_eq!(
+            history_name_for_path(&real_dir, &base.join("other.md")),
+            Ok(None)
+        );
+        fs::remove_dir_all(&base).unwrap();
     }
 }

@@ -22,7 +22,6 @@
     loadFile,
     saveHistoryFile,
     createNewFile,
-    getHistoriesDir,
     type DeleteOptions,
     type DeleteOutcome
   } from '$lib/utils/fileUtils';
@@ -340,12 +339,13 @@
   async function handleDeleteFiles(fileNames: string[], options: DeleteOptions = {}) {
     let outcome: DeleteOutcome | null = null;
     await switchFile(async () => {
-      const historiesDir = await getHistoriesDir();
+      // The same saved file may be open as an external file (opened from Finder). The backend
+      // compares real paths, so a symlinked histories directory still matches
       const openName =
         activeFile.kind === 'history' ? activeFile.name :
-        // The same saved file opened from Finder as an external file
-        activeFile.kind === 'external' && activeFile.path.startsWith(`${historiesDir}/`)
-          ? activeFile.path.slice(historiesDir.length + 1) : null;
+        activeFile.kind === 'external'
+          ? await invoke<string | null>('history_file_name_for_path', { path: activeFile.path })
+          : null;
       const targets = options.keepOpenFile ? fileNames.filter((name) => name !== openName) : fileNames;
       const scratchpad = openName !== null && targets.includes(openName) ? await loadCurrentFile() : null;
       outcome = await invoke<DeleteOutcome>('delete_history_files', {
