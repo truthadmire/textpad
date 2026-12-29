@@ -221,7 +221,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             list_old_files(&dir, 2, exact + Duration::from_secs(2 * 86_400)).unwrap(),
-            ["f-exact.md", "a-old.md"]
+            ["f-exact.md", "b-new.md", "a-old.md"]
+        );
+        // One second short of `days` days is not old yet
+        assert_eq!(
+            list_old_files(&dir, 2, exact + Duration::from_secs(2 * 86_400 - 1)).unwrap(),
+            ["b-new.md", "a-old.md"]
         );
         assert_eq!(
             list_old_files(&dir, 1, now + Duration::from_secs(3600)).unwrap(),
