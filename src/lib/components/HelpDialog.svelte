@@ -122,6 +122,8 @@
             <p class="text-xs leading-relaxed">
               Files are automatically saved to <code class="px-1 bg-neutral-100 dark:bg-neutral-700 rounded">~/.config/textpad/</code>.
               Use the leftmost toolbar button to open the Files sidebar. Select a saved file to edit it or choose Scratchpad to return to your draft.
+              Right-click a saved file to copy its full path or delete it. The sidebar header can delete files not modified for 30 days
+              (old_file_days) and show only files that contain email addresses, phone numbers or postal addresses.
             </p>
           </section>
 
@@ -138,7 +140,11 @@
 google_gemini_api_key: "your-gemini-key"
 d_ytyng_api_token: "memento-token"
 auto_completion_enabled: true
-show_invisibles: true</pre>
+show_invisibles: true
+old_file_days: 30
+personal_info_email: true
+personal_info_phone: true
+personal_info_address: true</pre>
             </div>
             <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
               * Get API keys from <a href="#" class="text-blue-500 hover:underline">Google AI Studio</a> or <a href="#" class="text-blue-500 hover:underline">Anthropic Console</a>

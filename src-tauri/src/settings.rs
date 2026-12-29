@@ -43,7 +43,14 @@ pub const LLM_PROVIDERS: [&str; 2] = ["anthropic", "gemini"];
 
 /// エディタの表示設定。フロントはローカルの config.yaml からしか読まない
 /// (`get_frontend_config` は override を適用しない) ので、override の対象外として扱う。
-pub const LOCAL_ONLY_FIELDS: [&str; 2] = ["auto_completion_enabled", "show_invisibles"];
+pub const LOCAL_ONLY_FIELDS: [&str; 6] = [
+    "auto_completion_enabled",
+    "show_invisibles",
+    "old_file_days",
+    "personal_info_email",
+    "personal_info_phone",
+    "personal_info_address",
+];
 
 /// ローカルに `config_override_command` があるのにマージ済み設定を作れなかった
 /// (1Password がロック中、コマンドの失敗等) 時に、override 由来として扱うキー。
@@ -70,6 +77,11 @@ pub struct LocalSettings {
     pub llm_provider: Option<String>,
     pub auto_completion_enabled: Option<bool>,
     pub show_invisibles: Option<bool>,
+    /// Age in days for "Delete old files" in the Files sidebar (CYBERNEURA-DEV-1721)
+    pub old_file_days: Option<u32>,
+    pub personal_info_email: Option<bool>,
+    pub personal_info_phone: Option<bool>,
+    pub personal_info_address: Option<bool>,
     pub config_override_command: Option<String>,
     /// キーがファイルにあるか (値が空・不正でも true)。フォームが Reset で消せるように
     pub config_override_command_present: bool,
@@ -107,6 +119,10 @@ pub struct SettingsPatch {
     pub config_override_command: Option<Change<String>>,
     pub auto_completion_enabled: Option<Change<bool>>,
     pub show_invisibles: Option<Change<bool>>,
+    pub old_file_days: Option<Change<u32>>,
+    pub personal_info_email: Option<Change<bool>>,
+    pub personal_info_phone: Option<Change<bool>>,
+    pub personal_info_address: Option<Change<bool>>,
 }
 
 impl SettingsPatch {
@@ -139,6 +155,16 @@ impl SettingsPatch {
                 flag(&self.auto_completion_enabled),
             ),
             ("show_invisibles", flag(&self.show_invisibles)),
+            (
+                "old_file_days",
+                self.old_file_days.as_ref().map(|c| match c {
+                    Change::Set(days) => Change::Set(Value::Number((*days).into())),
+                    Change::Unset => Change::Unset,
+                }),
+            ),
+            ("personal_info_email", flag(&self.personal_info_email)),
+            ("personal_info_phone", flag(&self.personal_info_phone)),
+            ("personal_info_address", flag(&self.personal_info_address)),
         ]
     }
 }
@@ -217,7 +243,45 @@ pub fn read_local_settings(doc: &Mapping) -> LocalSettings {
     };
     out.auto_completion_enabled = flag("auto_completion_enabled", &mut out);
     out.show_invisibles = flag("show_invisibles", &mut out);
+    out.personal_info_email = flag("personal_info_email", &mut out);
+    out.personal_info_phone = flag("personal_info_phone", &mut out);
+    out.personal_info_address = flag("personal_info_address", &mut out);
+    out.old_file_days = match get_normalized(doc, "old_file_days") {
+        None | Some(Value::Null) => None,
+        Some(value) => match parse_old_file_days(value) {
+            Some(days) => Some(days),
+            None => {
+                out.invalid.push(FieldMessage {
+                    field: "old_file_days".into(),
+                    message: format!(
+                        "old_file_days in the file is not a whole number from 1 to {}",
+                        crate::history_files::MAX_OLD_FILE_DAYS
+                    ),
+                });
+                None
+            }
+        },
+    };
     out
+}
+
+/// `old_file_days` as written in config.yaml: a number, or a string of digits
+/// (config.rs reads it with the same rule). Out-of-range values are None.
+pub fn parse_old_file_days(value: &Value) -> Option<u32> {
+    let days = match value {
+        Value::Number(n) => n.as_u64()?,
+        // Digits only (u64::from_str would also accept "+30"), like settingsForm.ts
+        Value::String(s)
+            if !s.trim().is_empty() && s.trim().bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            s.trim().parse::<u64>().ok()?
+        }
+        _ => return None,
+    };
+    let days = u32::try_from(days).ok()?;
+    (1..=crate::history_files::MAX_OLD_FILE_DAYS)
+        .contains(&days)
+        .then_some(days)
 }
 
 /// override の YAML が値を与えるキー (小文字)。マッピングは中へ降り (マージが再帰するため)、
@@ -319,7 +383,17 @@ fn validate(field: &str, value: &Value) -> Result<(), String> {
     match field {
         CONFIG_OVERRIDE_COMMAND_KEY => validate_command(text),
         "llm_provider" => validate_provider(text),
-        "auto_completion_enabled" | "show_invisibles" => Ok(()),
+        "auto_completion_enabled"
+        | "show_invisibles"
+        | "personal_info_email"
+        | "personal_info_phone"
+        | "personal_info_address" => Ok(()),
+        "old_file_days" => parse_old_file_days(value).map(|_| ()).ok_or_else(|| {
+            format!(
+                "Enter a whole number of days from 1 to {}",
+                crate::history_files::MAX_OLD_FILE_DAYS
+            )
+        }),
         _ => validate_secret(text),
     }
 }
@@ -552,6 +626,55 @@ mod tests {
         let local = read_local_settings(&yaml("show_invisibles: [1]\nllm_provider: 3\n"));
         let fields: Vec<_> = local.invalid.iter().map(|f| f.field.as_str()).collect();
         assert_eq!(fields, ["llm_provider", "show_invisibles"]);
+    }
+
+    #[test]
+    fn reads_and_validates_the_files_sidebar_settings() {
+        let local = read_local_settings(&yaml(
+            "old_file_days: '45'\npersonal_info_email: false\npersonal_info_phone: 'true'\n",
+        ));
+        assert_eq!(local.old_file_days, Some(45));
+        assert_eq!(local.personal_info_email, Some(false));
+        assert_eq!(local.personal_info_phone, Some(true));
+        assert_eq!(local.personal_info_address, None);
+        assert!(local.invalid.is_empty());
+
+        for bad in [
+            "old_file_days: 0\n",
+            "old_file_days: -3\n",
+            "old_file_days: 1.5\n",
+            "old_file_days: soon\n",
+            "old_file_days: 99999999999\n",
+            "old_file_days: '+30'\n",
+        ] {
+            let local = read_local_settings(&yaml(bad));
+            assert_eq!(local.old_file_days, None, "{bad}");
+            assert_eq!(local.invalid.len(), 1, "{bad}");
+        }
+
+        let mut doc = yaml("extra: keep\n");
+        let patch = SettingsPatch {
+            old_file_days: Some(Change::Set(14)),
+            personal_info_address: Some(Change::Set(false)),
+            ..Default::default()
+        };
+        apply_patch(&mut doc, &patch, &[]).unwrap();
+        assert_eq!(
+            doc,
+            yaml("extra: keep\nold_file_days: 14\npersonal_info_address: false\n")
+        );
+
+        let patch = SettingsPatch {
+            old_file_days: Some(Change::Set(0)),
+            ..Default::default()
+        };
+        let errors = apply_patch(&mut doc, &patch, &[]).unwrap_err();
+        assert_eq!(errors[0].field, "old_file_days");
+        // Local-only: never treated as provided by the override command
+        assert_eq!(
+            override_key_paths(&yaml("old_file_days: 3\npersonal_info_email: false\n")),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

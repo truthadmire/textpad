@@ -127,3 +127,17 @@ export async function getFileList(): Promise<string[]> {
     .sort((a, b) => b.localeCompare(a)) // 逆順ソート（新しいファイルが上に）
     .slice(0, 200); // 直近 200件 に制限
 }
+
+/// Result of delete_history_files (history_files.rs DeleteOutcome)
+export interface DeleteOutcome {
+  deleted: string[];
+  /// [file name, reason]
+  skipped: [string, string][];
+}
+
+export interface DeleteOptions {
+  /// Keep files modified within this many days (checked again right before deleting)
+  olderThanDays?: number;
+  /// Skip the file open in the editor instead of closing it
+  keepOpenFile?: boolean;
+}

@@ -27,6 +27,15 @@ pub struct Config {
     pub auto_completion_enabled: Option<bool>,
     #[serde(default, deserialize_with = "lenient_bool")]
     pub show_invisibles: Option<bool>,
+    /// An invalid value is ignored (treated as unset) instead of failing the whole file
+    #[serde(default, deserialize_with = "lenient_days")]
+    pub old_file_days: Option<u32>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub personal_info_email: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub personal_info_phone: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub personal_info_address: Option<bool>,
 }
 
 /// フロントエンドに渡す設定。API キー等の機密は含めない。
@@ -34,6 +43,10 @@ pub struct Config {
 pub struct FrontendConfig {
     pub auto_completion_enabled: Option<bool>,
     pub show_invisibles: Option<bool>,
+    pub old_file_days: Option<u32>,
+    pub personal_info_email: Option<bool>,
+    pub personal_info_phone: Option<bool>,
+    pub personal_info_address: Option<bool>,
 }
 
 impl From<&Config> for FrontendConfig {
@@ -41,6 +54,10 @@ impl From<&Config> for FrontendConfig {
         Self {
             auto_completion_enabled: config.auto_completion_enabled,
             show_invisibles: config.show_invisibles,
+            old_file_days: config.old_file_days,
+            personal_info_email: config.personal_info_email,
+            personal_info_phone: config.personal_info_phone,
+            personal_info_address: config.personal_info_address,
         }
     }
 }
@@ -63,6 +80,18 @@ where
         Some(BoolOrString::Bool(value)) => Ok(Some(value)),
         Some(BoolOrString::String(value)) => Ok(Some(value.trim().eq_ignore_ascii_case("true"))),
     }
+}
+
+/// `old_file_days`: same rule as the Settings window (`settings::parse_old_file_days`).
+/// Anything else becomes None so a typo does not break loading the API keys.
+fn lenient_days<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_yaml::Value>::deserialize(deserializer)?;
+    Ok(value
+        .as_ref()
+        .and_then(crate::settings::parse_old_file_days))
 }
 
 struct CacheEntry {
@@ -659,6 +688,27 @@ mod tests {
         // Assert
         assert_eq!(config.auto_completion_enabled, Some(false));
         assert_eq!(config.show_invisibles, Some(true));
+    }
+
+    #[tokio::test]
+    async fn test_invalid_old_file_days_does_not_break_loading() {
+        // Arrange
+        let temp = TempConfig::new(
+            "old-file-days",
+            "anthropic_api_key: local-key\nold_file_days: soon\npersonal_info_phone: 'false'\n",
+        );
+
+        // Act
+        let config = load_from_path(&temp.path).await.unwrap().config;
+
+        // Assert
+        assert_eq!(config.anthropic_api_key.as_deref(), Some("local-key"));
+        assert_eq!(config.old_file_days, None);
+        assert_eq!(config.personal_info_phone, Some(false));
+
+        let temp = TempConfig::new("old-file-days-ok", "old_file_days: '60'\n");
+        let config = load_from_path(&temp.path).await.unwrap().config;
+        assert_eq!(config.old_file_days, Some(60));
     }
 
     #[tokio::test]

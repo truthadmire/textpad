@@ -22,6 +22,8 @@ See [the feature guide](docs/features.md) for usage details.
 - 💾 Auto-save feature (saves automatically 2 seconds after editing)
 - 📋 Copy to clipboard
 - 📁 Files sidebar with previews and direct editing of saved files
+- 🧹 Right-click a saved file to copy its full path or delete it; delete files not modified for 30 days (configurable) in one step
+- 🔎 Filter saved files that contain email addresses, phone numbers or postal addresses (matched on your device)
 - 🆕 New file creation (UUID7-based filenames)
 - 🌓 Automatic dark mode (follows system settings)
 - 🔄 Check for Updates… in the Textpad menu: downloads, verifies and installs a signed update from GitHub Releases, then restarts after saving your text (no automatic checks)

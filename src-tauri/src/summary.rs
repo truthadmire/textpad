@@ -122,15 +122,45 @@ fn read_store() -> BTreeMap<String, SummaryEntry> {
 }
 
 /// 一時ファイルに書いてから rename し、書き込み途中で落ちても表を壊さない。
-async fn save_entry(file_name: &str, entry: SummaryEntry) -> Result<(), String> {
-    let _guard = store_lock().lock().await;
-    let path = store_path()?;
-    let mut store = read_store();
-    store.insert(file_name.to_string(), entry);
+fn write_store(
+    path: &std::path::Path,
+    store: &BTreeMap<String, SummaryEntry>,
+) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("Cannot write {}: {}", tmp.display(), e))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("Cannot write {}: {}", path.display(), e))
+    std::fs::rename(&tmp, path).map_err(|e| format!("Cannot write {}: {}", path.display(), e))
+}
+
+async fn save_entry(file_name: &str, entry: SummaryEntry) -> Result<(), String> {
+    let _guard = store_lock().lock().await;
+    // The note may have been deleted while its summary was generated (`forget` runs under
+    // the same lock after the file is removed); do not bring its entry back
+    if !textpad_dir()?.join("histories").join(file_name).is_file() {
+        return Ok(());
+    }
+    let path = store_path()?;
+    let mut store = read_store();
+    store.insert(file_name.to_string(), entry);
+    write_store(&path, &store)
+}
+
+/// Drop the cached summaries of deleted notes (CYBERNEURA-DEV-1721 / 1722).
+pub async fn forget(file_names: &[String]) -> Result<(), String> {
+    if file_names.is_empty() {
+        return Ok(());
+    }
+    let _guard = store_lock().lock().await;
+    let path = store_path()?;
+    let mut store = read_store();
+    let before = store.len();
+    for name in file_names {
+        store.remove(name);
+    }
+    if store.len() == before {
+        return Ok(());
+    }
+    write_store(&path, &store)
 }
 
 /// 先頭 `max_bytes` を読み、途中で切れた UTF-8 の末尾は捨てる。

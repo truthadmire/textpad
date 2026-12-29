@@ -15,6 +15,10 @@ export interface SettingsPatch {
   config_override_command?: Change<string>;
   auto_completion_enabled?: Change<boolean>;
   show_invisibles?: Change<boolean>;
+  old_file_days?: Change<number>;
+  personal_info_email?: Change<boolean>;
+  personal_info_phone?: Change<boolean>;
+  personal_info_address?: Change<boolean>;
 }
 
 /// ローカルの config.yaml の値 (マージ済みではない)。秘密は有無だけ。
@@ -22,6 +26,10 @@ export interface LocalSettings {
   llm_provider: string | null;
   auto_completion_enabled: boolean | null;
   show_invisibles: boolean | null;
+  old_file_days: number | null;
+  personal_info_email: boolean | null;
+  personal_info_phone: boolean | null;
+  personal_info_address: boolean | null;
   config_override_command: string | null;
   /// キーがファイルにあるか (値が空・不正でも true)
   config_override_command_present: boolean;
@@ -65,6 +73,10 @@ export const PROVIDERS = [
 /// 真偽値の項目: '' = 未設定 (既定は有効) / 'true' / 'false'
 export type Toggle = '' | 'true' | 'false';
 
+/// Default and upper bound of old_file_days (history_files.rs MAX_OLD_FILE_DAYS)
+export const DEFAULT_OLD_FILE_DAYS = 30;
+export const MAX_OLD_FILE_DAYS = 36500;
+
 export const OP_COMMAND_EXAMPLE = 'op read "op://<vault>/<item>/<field>"';
 
 /// 1Password のその欄に入れる YAML (config.yaml へマージされる)。
@@ -80,6 +92,11 @@ export interface FormValues {
   overrideCommandPresent: boolean;
   autoCompletion: Toggle;
   showInvisibles: Toggle;
+  personalInfoEmail: Toggle;
+  personalInfoPhone: Toggle;
+  personalInfoAddress: Toggle;
+  /// Days for "Delete old files". '' = default (DEFAULT_OLD_FILE_DAYS)
+  oldFileDays: string;
   /// 秘密ごとの入力方法。'op' = 1Password (推奨) / 'direct' = config.yaml に書く
   secretMode: Record<SecretField, 'op' | 'direct'>;
   /// 新しく入力した値。空 = 保存済みのものを保つ
@@ -107,6 +124,10 @@ export function initialValues(local: LocalSettings): FormValues {
     overrideCommandPresent: local.config_override_command_present,
     autoCompletion: toggle(local.auto_completion_enabled),
     showInvisibles: toggle(local.show_invisibles),
+    personalInfoEmail: toggle(local.personal_info_email),
+    personalInfoPhone: toggle(local.personal_info_phone),
+    personalInfoAddress: toggle(local.personal_info_address),
+    oldFileDays: local.old_file_days === null ? '' : String(local.old_file_days),
     secretMode: mode,
     secretInput: input,
     removeSecret: remove,
@@ -138,6 +159,19 @@ export function validateCommand(text: string): string | null {
   return quote === null ? null : 'The command has an unclosed quote';
 }
 
+/// Same rule as settings.rs parse_old_file_days: a whole number from 1 to MAX_OLD_FILE_DAYS.
+export function parseOldFileDays(text: string): number | null {
+  const value = text.trim();
+  if (!/^\d+$/.test(value)) return null;
+  const days = Number(value);
+  return days >= 1 && days <= MAX_OLD_FILE_DAYS ? days : null;
+}
+
+export function validateOldFileDays(text: string): string | null {
+  if (text.trim() === '') return null;
+  return parseOldFileDays(text) === null ? `Enter a whole number of days from 1 to ${MAX_OLD_FILE_DAYS}` : null;
+}
+
 export function validateSecret(text: string): string | null {
   const value = text.trim();
   if (value === '') return null;
@@ -160,6 +194,7 @@ export function validate(
     values.overrideCommand.trim() !== initial.overrideCommand.trim(),
     validateCommand(values.overrideCommand),
   );
+  add('old_file_days', values.oldFileDays.trim() !== initial.oldFileDays.trim(), validateOldFileDays(values.oldFileDays));
   for (const { field } of SECRETS) {
     if (values.secretMode[field] === 'direct') {
       add(field, values.secretInput[field].trim() !== '', validateSecret(values.secretInput[field]));
@@ -201,11 +236,23 @@ export function buildPatch(
   if (provider && editable('llm_provider')) patch.llm_provider = provider;
   const command = commandChange(values, initial);
   if (command && editable('config_override_command')) patch.config_override_command = command;
-  // 表示の 2 項目はローカルからしか読まれないので override の対象外 (settings.rs の LOCAL_ONLY_FIELDS)
+  // 表示の項目と Files サイドバーの項目はローカルからしか読まれないので override の対象外 (settings.rs の LOCAL_ONLY_FIELDS)
   const completion = toggleChange(values.autoCompletion, initial.autoCompletion);
   if (completion) patch.auto_completion_enabled = completion;
   const invisibles = toggleChange(values.showInvisibles, initial.showInvisibles);
   if (invisibles) patch.show_invisibles = invisibles;
+  const email = toggleChange(values.personalInfoEmail, initial.personalInfoEmail);
+  if (email) patch.personal_info_email = email;
+  const phone = toggleChange(values.personalInfoPhone, initial.personalInfoPhone);
+  if (phone) patch.personal_info_phone = phone;
+  const address = toggleChange(values.personalInfoAddress, initial.personalInfoAddress);
+  if (address) patch.personal_info_address = address;
+  const days = values.oldFileDays.trim();
+  if (days !== initial.oldFileDays.trim()) {
+    const parsed = parseOldFileDays(days);
+    if (days === '') patch.old_file_days = { op: 'unset' };
+    else if (parsed !== null) patch.old_file_days = { op: 'set', value: parsed };
+  }
   for (const { field } of SECRETS) {
     if (!editable(field)) continue;
     const typed = values.secretInput[field].trim();
